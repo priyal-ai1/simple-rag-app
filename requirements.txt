@@ -2,7 +2,7 @@
 # The Streamlit version has its own list in streamlit_app/requirements.txt.
 fastapi>=0.115
 python-multipart>=0.0.9   # lets FastAPI accept file uploads
-pymupdf>=1.24
+pymupdf>=1.24,<2   # 2.x pulls in onnxruntime (too big for Vercel)
 python-pptx>=1.0
 openai>=1.40
 python-dotenv>=1.0

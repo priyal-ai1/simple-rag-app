@@ -1,9 +1,10 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "fastapi",
   "functions": {
     "app.py": {
       "maxDuration": 60,
-      "excludeFiles": "{streamlit_app/**,sample_data/*.pptx,.venv/**}"
+      "excludeFiles": "{sample_data/*.pptx,.venv/**}"
     }
   }
 }

@@ -1,0 +1,6 @@
+# The Streamlit version is not deployed to Vercel (Vercel can't run Streamlit).
+# Hiding it also stops Vercel from detecting two apps and picking "Services".
+streamlit_app/
+.venv/
+chroma_db/
+__pycache__/

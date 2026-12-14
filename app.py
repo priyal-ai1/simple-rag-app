@@ -13,6 +13,7 @@ Endpoints:
     GET  /sample.pdf       the sample document
     GET  /api/status       which API keys are set (never the keys themselves)
     POST /api/index        steps 2-4: extract, chunk, embed an uploaded file
+    POST /api/sample       the same, for the built-in sample document (cached)
     POST /api/embed-query  step 7: embed the question with the same model
     POST /api/answer       step 9: send the retrieved chunks to the LLM
 """
@@ -58,21 +59,13 @@ def status():
     }
 
 
-@app.post("/api/index")
-async def index_document(
-    file: UploadFile = File(...),
-    chunk_size: int = Form(500),
-    chunk_overlap: int = Form(100),
-):
-    """INDEX phase, steps 2-4. Step 5 (storing) happens in the browser."""
-    data = await file.read()
-    if len(data) > MAX_UPLOAD_BYTES:
-        raise HTTPException(413, "File is larger than 4 MB, which is Vercel's upload limit.")
+def _index_bytes(data: bytes, filename: str, chunk_size: int, chunk_overlap: int) -> dict:
+    """INDEX phase, steps 2-4. Step 5 (storing the vectors) happens in the browser."""
     if not 0 <= chunk_overlap < chunk_size:
         raise HTTPException(400, "Chunk overlap must be smaller than chunk size.")
 
     try:
-        pages = rag_web.extract_pages(data, file.filename or "upload.pdf")  # step 2
+        pages = rag_web.extract_pages(data, filename)  # step 2
     except Exception as err:
         raise HTTPException(400, f"Could not read this file: {err}")
     if not pages:
@@ -87,11 +80,38 @@ async def index_document(
         chunk["embedding"] = vector
 
     return {
-        "filename": file.filename,
+        "filename": filename,
         "pages": len(pages),
         "embedding_model": rag_web.embedding_model(),
         "chunks": chunks,
     }
+
+
+@app.post("/api/index")
+async def index_document(
+    file: UploadFile = File(...),
+    chunk_size: int = Form(500),
+    chunk_overlap: int = Form(100),
+):
+    """Index a file the visitor uploaded."""
+    data = await file.read()
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(413, "File is larger than 4 MB, which is Vercel's upload limit.")
+    return _index_bytes(data, file.filename or "upload.pdf", chunk_size, chunk_overlap)
+
+
+# Indexing the sample gives the same result every time for the same settings,
+# so we keep the results in memory while the server stays warm.
+_sample_cache: dict[tuple[int, int, str], dict] = {}
+
+
+@app.post("/api/sample")
+def index_sample(chunk_size: int = Form(500), chunk_overlap: int = Form(100)):
+    """Index the built-in sample deck, so visitors can try the app without uploading."""
+    key = (chunk_size, chunk_overlap, rag_web.embedding_model())
+    if key not in _sample_cache:
+        _sample_cache[key] = _index_bytes(SAMPLE_PDF.read_bytes(), SAMPLE_PDF.name, chunk_size, chunk_overlap)
+    return _sample_cache[key]
 
 
 class QueryIn(BaseModel):

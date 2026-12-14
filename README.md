@@ -20,7 +20,7 @@ There are two versions of the same app in this repo:
 | Phase | Step | What happens | Web version | Streamlit version |
 |---|---|---|---|---|
 | **INDEX** | 1 | Upload a PDF | `web/index.html` | `app.py` |
-| | 2 | Extract text (PyMuPDF) | `rag_web.extract_pages()` | `rag_core.extract_pages()` |
+| | 2 | Extract text (PyMuPDF), drop page numbers and repeated footers | `rag_web.extract_pages()` | `rag_core.extract_pages()` |
 | | 3 | Split into chunks | `rag_web.chunk_text()` | `rag_core.chunk_text()` |
 | | 4 | Generate embeddings | `rag_web.embed_texts()` | `rag_core.get_embedding_function()` |
 | | 5 | Store the vectors | browser memory | ChromaDB |
@@ -87,8 +87,9 @@ Secrets: `OPENROUTER_API_KEY = "sk-or-..."` → Deploy.
 
 ## Try it with the sample document
 `sample_data/Wireshark_Essentials_ECCU_deck.pdf` is a PDF version of the
-"Wireshark Essentials" ECCU deck. The web version has a **Use the sample PDF**
-button. Try:
+"Wireshark Essentials" ECCU deck. The web version **loads it automatically**,
+so visitors can start asking right away, with clickable example questions.
+Visitors can still upload their own PDF with **Use your own PDF**. Try:
 - *What is the TCP three-way handshake?*
 - *Which display filter shows DNS traffic?*
 - *What does Wireshark show for HTTPS traffic?*

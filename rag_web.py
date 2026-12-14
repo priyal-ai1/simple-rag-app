@@ -55,7 +55,7 @@ def extract_pages(file_bytes: bytes, filename: str) -> list[tuple[int, str]]:
             text = _clean(page.get_text("text"))
             if text:  # skip pages with no text (e.g. only pictures)
                 pages.append((page_index, text))
-    return pages
+    return remove_repeated_lines(pages)
 
 
 def _extract_pptx(file_bytes: bytes) -> list[tuple[int, str]]:
@@ -76,6 +76,27 @@ def _extract_pptx(file_bytes: bytes) -> list[tuple[int, str]]:
         if text:
             pages.append((slide_index, text))
     return pages
+
+
+def remove_repeated_lines(pages: list[tuple[int, str]]) -> list[tuple[int, str]]:
+    """
+    Drop "boilerplate": lines that are only a page number, and lines (like a
+    footer URL) that appear on more than half of the pages. They carry no
+    meaning but would end up in every chunk and confuse the search.
+    """
+    if len(pages) < 3:
+        return pages
+    counts: dict[str, int] = {}
+    for _, text in pages:
+        for line in set(text.splitlines()):
+            counts[line] = counts.get(line, 0) + 1
+    repeated = {line for line, n in counts.items() if n > len(pages) / 2}
+    cleaned = []
+    for page_number, text in pages:
+        lines = [l for l in text.splitlines() if l not in repeated and not l.strip().isdigit()]
+        if lines:
+            cleaned.append((page_number, "\n".join(lines)))
+    return cleaned
 
 
 def _clean(text: str) -> str:

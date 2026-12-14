@@ -3,253 +3,662 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Simple RAG Explainer</title>
+<title>RAG Explainer · Ask a document, see how AI finds the answer</title>
+<meta name="description" content="A friendly, visual way to learn Retrieval-Augmented Generation: chunking, embeddings, retrieval and grounded answers.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%228%22 fill=%22%234f46e5%22/%3E%3Cpath d=%22M16 7l9 9-9 9-9-9z%22 fill=%22white%22/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-  :root { --blue:#1a73e8; --bg:#f6f8fb; --card:#fff; --line:#e3e7ee; --text:#1f2933; --muted:#5f6b7a;
-          --ok:#e7f6ec; --okline:#2e9e5b; --err:#fdecec; --errline:#d93025; }
-  * { box-sizing: border-box; }
-  body { margin:0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; color:var(--text); background:var(--bg); }
-  .layout { display:grid; grid-template-columns: 290px 1fr; min-height:100vh; }
-  aside { background:var(--card); border-right:1px solid var(--line); padding:20px; position:sticky; top:0; height:100vh; overflow:auto; }
-  main { padding:28px 36px; max-width:1050px; }
-  h1 { margin:0 0 6px; font-size:28px; }
-  h2 { margin:32px 0 10px; font-size:21px; }
-  h3 { font-size:14px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); margin:22px 0 8px; }
-  p { line-height:1.5; }
-  .muted { color:var(--muted); font-size:14px; }
-  label { display:block; font-size:14px; margin:10px 0 4px; }
-  input[type=range] { width:100%; }
-  select, input[type=text] { width:100%; padding:9px 10px; border:1px solid var(--line); border-radius:8px; font-size:15px; }
-  button { background:var(--blue); color:#fff; border:0; border-radius:8px; padding:10px 16px; font-size:15px; cursor:pointer; }
-  button.secondary { background:#fff; color:var(--blue); border:1px solid var(--blue); }
-  button:disabled { opacity:.5; cursor:default; }
-  .steps { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin:18px 0; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; }
-  .card b { color:var(--blue); }
-  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
-  .metrics { display:flex; gap:14px; margin:14px 0; }
-  .metric { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 16px; }
-  .metric div:first-child { font-size:12px; color:var(--muted); }
-  .metric div:last-child { font-size:22px; font-weight:600; }
-  .log { font-size:14px; background:#0f1720; color:#cfe3ff; border-radius:10px; padding:12px 14px; white-space:pre-wrap; margin-top:12px; }
-  details { background:var(--card); border:1px solid var(--line); border-radius:10px; margin:8px 0; }
-  summary { cursor:pointer; padding:10px 14px; font-size:14px; }
-  pre { white-space:pre-wrap; margin:0; padding:0 14px 12px; font-size:13px; font-family: ui-monospace, Menlo, monospace; }
-  .chunklist { max-height:520px; overflow:auto; }
-  .answer { border-radius:10px; padding:14px 16px; margin:10px 0; line-height:1.5; white-space:pre-wrap; }
-  .answer.ok { background:var(--ok); border-left:4px solid var(--okline); }
-  .answer.err { background:var(--err); border-left:4px solid var(--errline); }
-  .bar { height:6px; background:#e8edf3; border-radius:4px; margin:0 14px 10px; }
-  .bar span { display:block; height:100%; border-radius:4px; background:var(--blue); }
-  .pill { font-size:12px; padding:2px 8px; border-radius:20px; margin-left:6px; }
-  .pill.in { background:var(--ok); color:var(--okline); }
-  .pill.out { background:var(--err); color:var(--errline); }
-  .keystate { font-size:13px; padding:8px 10px; border-radius:8px; margin-top:8px; }
-  .hidden { display:none; }
-  @media (max-width: 800px) { .layout { grid-template-columns:1fr; } aside { position:static; height:auto; } .steps { grid-template-columns:1fr; } main { padding:20px; } }
+/* =====================================================================
+   Design tokens
+   ===================================================================== */
+:root {
+  --bg: #f5f6fa;
+  --surface: #ffffff;
+  --surface-2: #f8f9fc;
+  --line: #e6e8ef;
+  --text: #171a21;
+  --muted: #667085;
+  --accent: #4f46e5;
+  --accent-soft: #eef0ff;
+  --accent-2: #0ea5e9;
+  --ok: #12805c;
+  --ok-soft: #e8f6ef;
+  --warn: #b54708;
+  --warn-soft: #fff4e5;
+  --bad: #c0362c;
+  --bad-soft: #fdeeed;
+  --overlap: #fff1b8;
+  --radius: 14px;
+  --shadow: 0 1px 2px rgba(16,24,40,.04), 0 4px 16px rgba(16,24,40,.06);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); font-size: 15px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
+button { font: inherit; cursor: pointer; }
+.hidden { display: none !important; }
+.muted { color: var(--muted); }
+.small { font-size: 13px; }
+
+/* ---------- Header ---------- */
+header { background: var(--surface); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 20; }
+.bar { max-width: 1320px; margin: 0 auto; padding: 12px 24px; display: flex; align-items: center; gap: 16px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 17px; }
+.logo { width: 30px; height: 30px; border-radius: 9px; background: linear-gradient(135deg, var(--accent), var(--accent-2)); display: grid; place-items: center; color: #fff; font-size: 15px; }
+.spacer { flex: 1; }
+.btn { border: 1px solid var(--line); background: var(--surface); color: var(--text); border-radius: 10px; padding: 8px 14px; font-weight: 500; font-size: 14px; display: inline-flex; align-items: center; gap: 8px; transition: background .15s, border-color .15s; }
+.btn:hover { background: var(--surface-2); border-color: #d0d4de; }
+.btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+.btn.primary:hover { background: #4338ca; }
+.btn:disabled { opacity: .5; cursor: default; }
+
+/* ---------- Page ---------- */
+.wrap { max-width: 1320px; margin: 0 auto; padding: 24px; }
+.intro h1 { font-size: 26px; letter-spacing: -.02em; margin: 0 0 4px; }
+.intro p { margin: 0; color: var(--muted); max-width: 760px; }
+
+/* ---------- Pipeline visual ---------- */
+.pipeline { margin: 20px 0 22px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 16px 18px; }
+.lane { display: grid; grid-template-columns: 74px repeat(5, 1fr); gap: 8px; align-items: stretch; }
+.lane + .lane { margin-top: 8px; }
+.lane-label { font-size: 11px; font-weight: 700; letter-spacing: .08em; color: var(--muted); display: flex; flex-direction: column; justify-content: center; }
+.lane-label span { font-weight: 500; letter-spacing: 0; font-size: 11px; text-transform: none; }
+.step { position: relative; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: var(--surface-2); display: flex; gap: 8px; align-items: center; font-size: 13px; font-weight: 500; transition: all .25s; cursor: help; }
+.step .n { flex: none; width: 22px; height: 22px; border-radius: 50%; background: #e4e7ee; color: #475467; display: grid; place-items: center; font-size: 11px; font-weight: 700; transition: all .25s; }
+.step.active { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 3px rgba(79,70,229,.12); }
+.step.active .n { background: var(--accent); color: #fff; animation: pulse 1s infinite; }
+.step.done .n { background: var(--ok); color: #fff; }
+.step.done { border-color: #b7e2cc; }
+.step.fail { border-color: #f3b8b2; background: var(--bad-soft); }
+.step.fail .n { background: var(--bad); color: #fff; }
+.step.skip { border-style: dashed; background: var(--surface); color: var(--muted); text-decoration: line-through; }
+.step.skip .n { background: #e4e7ee; color: var(--muted); }
+@keyframes pulse { 50% { transform: scale(1.12); } }
+.narration { margin-top: 12px; display: flex; gap: 10px; align-items: flex-start; font-size: 14px; background: var(--surface-2); border-radius: 10px; padding: 10px 12px; min-height: 42px; }
+.narration b { color: var(--accent); }
+
+/* ---------- Two-column workspace ---------- */
+.grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
+.panel-head { padding: 14px 18px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 10px; }
+.panel-head h2 { font-size: 15px; margin: 0; }
+
+/* ---------- Document card ---------- */
+.doc { display: flex; gap: 12px; align-items: center; padding: 14px 18px; border-bottom: 1px solid var(--line); }
+.doc-icon { width: 40px; height: 48px; border-radius: 6px; background: linear-gradient(160deg, #fde2e1, #fbc8c5); color: var(--bad); font-weight: 700; font-size: 10px; display: grid; place-items: center; flex: none; }
+.doc-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.doc-meta { font-size: 13px; color: var(--muted); }
+.doc-info { flex: 1; min-width: 0; }
+
+/* ---------- Chat ---------- */
+.chat { padding: 18px; min-height: 380px; max-height: calc(100vh - 360px); overflow-y: auto; display: flex; flex-direction: column; gap: 16px; }
+.empty { text-align: center; margin: auto 0; padding: 10px 0; }
+.empty h3 { margin: 0 0 4px; font-size: 17px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 14px; }
+.chip { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 7px 13px; font-size: 13.5px; color: var(--text); transition: all .15s; }
+.chip:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.chip.trap { border-style: dashed; }
+.msg-q { align-self: flex-end; background: var(--accent); color: #fff; padding: 9px 14px; border-radius: 14px 14px 4px 14px; max-width: 85%; }
+.msg-a { border: 1px solid var(--line); border-radius: 4px 14px 14px 14px; padding: 14px 16px; max-width: 100%; background: var(--surface); }
+.msg-a.ok { border-left: 3px solid var(--ok); }
+.msg-a.notfound { border-left: 3px solid var(--warn); background: var(--warn-soft); border-color: #f7d9b4; }
+.msg-a.error { border-left: 3px solid var(--bad); background: var(--bad-soft); border-color: #f3c4bf; }
+.msg-title { font-size: 12px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; margin-bottom: 6px; display: flex; align-items: center; gap: 6px; }
+.ok .msg-title { color: var(--ok); }
+.notfound .msg-title { color: var(--warn); }
+.error .msg-title { color: var(--bad); }
+.msg-body { white-space: pre-wrap; }
+.cite { display: inline-flex; align-items: center; border: 0; background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 600; padding: 1px 7px; border-radius: 6px; margin: 0 2px; vertical-align: 1px; }
+.cite:hover { background: var(--accent); color: #fff; }
+.sources { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); font-size: 13px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.typing { display: inline-flex; gap: 4px; padding: 4px 0; }
+.typing i { width: 7px; height: 7px; background: #b8bfcc; border-radius: 50%; animation: blink 1.2s infinite; }
+.typing i:nth-child(2) { animation-delay: .2s; } .typing i:nth-child(3) { animation-delay: .4s; }
+@keyframes blink { 0%, 80%, 100% { opacity: .3; } 40% { opacity: 1; } }
+
+.suggest { display: flex; gap: 8px; overflow-x: auto; padding: 10px 12px 0; border-top: 1px solid var(--line); scrollbar-width: none; }
+.suggest:empty { display: none; }
+.suggest .chip { white-space: nowrap; flex: none; font-size: 13px; padding: 5px 11px; }
+.suggest + .composer { border-top: 0; }
+.composer { border-top: 1px solid var(--line); padding: 12px; display: flex; gap: 8px; }
+.composer input { flex: 1; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; font: inherit; outline: none; background: var(--surface-2); }
+.composer input:focus { border-color: var(--accent); background: #fff; box-shadow: 0 0 0 3px rgba(79,70,229,.12); }
+.composer .btn.primary { padding: 0 18px; border-radius: 12px; }
+
+/* ---------- Right panel: tabs ---------- */
+.tabs { display: flex; gap: 4px; padding: 6px; border-bottom: 1px solid var(--line); }
+.tab { border: 0; background: transparent; padding: 8px 12px; border-radius: 8px; font-weight: 500; color: var(--muted); font-size: 14px; }
+.tab.on { background: var(--accent-soft); color: var(--accent); }
+.tabpane { padding: 14px 16px; }
+.toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+.seg button { border: 0; background: var(--surface); padding: 6px 11px; font-size: 13px; color: var(--muted); }
+.seg button.on { background: var(--text); color: #fff; }
+.legend { font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 12px; height: 12px; border-radius: 3px; background: var(--overlap); display: inline-block; }
+
+.chunks { display: flex; flex-direction: column; gap: 10px; max-height: calc(100vh - 300px); overflow-y: auto; padding-right: 4px; }
+.card { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--surface); transition: border-color .2s, box-shadow .2s, opacity .2s; }
+.card-head { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); margin-bottom: 6px; }
+.card-id { font-weight: 700; color: var(--text); }
+.card-text { font-size: 13.5px; white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.card.open .card-text { -webkit-line-clamp: unset; display: block; }
+.card .more { border: 0; background: none; color: var(--accent); font-size: 12.5px; padding: 4px 0 0; }
+.card mark.ov { background: var(--overlap); border-radius: 3px; padding: 0 1px; }
+.card mark.kw { background: #dbe4ff; border-radius: 3px; padding: 0 1px; }
+.card.used { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(79,70,229,.10); }
+.card.below { border-style: dashed; }
+.card.flash { animation: flash 1.2s; }
+@keyframes flash { 0%, 60% { box-shadow: 0 0 0 5px rgba(79,70,229,.35); } }
+.score { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.meter { width: 56px; height: 6px; background: #e8ebf1; border-radius: 4px; overflow: hidden; }
+.meter span { display: block; height: 100%; }
+.badge { font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px; }
+.badge.in { background: var(--ok-soft); color: var(--ok); }
+.badge.out { background: var(--bad-soft); color: var(--bad); }
+.skel { height: 84px; border-radius: 12px; background: linear-gradient(90deg, #f0f2f6 25%, #e6e9ef 37%, #f0f2f6 63%); background-size: 400% 100%; animation: shimmer 1.3s infinite; }
+@keyframes shimmer { 0% { background-position: 100% 50%; } 100% { background-position: 0 50%; } }
+
+/* ---------- Settings ---------- */
+.field { margin-bottom: 18px; }
+.field-top { display: flex; justify-content: space-between; align-items: baseline; font-weight: 600; font-size: 14px; }
+.field-top output { font-variant-numeric: tabular-nums; color: var(--accent); }
+.field p { margin: 2px 0 6px; font-size: 13px; color: var(--muted); }
+input[type=range] { width: 100%; accent-color: var(--accent); }
+select { width: 100%; padding: 9px 10px; border: 1px solid var(--line); border-radius: 10px; font: inherit; background: var(--surface); }
+.group-title { font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 4px 0 10px; }
+.notice { font-size: 13px; padding: 9px 12px; border-radius: 10px; margin: 8px 0 0; }
+.notice.ok { background: var(--ok-soft); color: var(--ok); }
+.notice.bad { background: var(--bad-soft); color: var(--bad); }
+.notice.info { background: var(--accent-soft); color: #3730a3; }
+.reindex { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; background: var(--warn-soft); color: var(--warn); font-size: 13px; margin-bottom: 12px; }
+.reindex .btn { margin-left: auto; }
+hr.sep { border: 0; border-top: 1px solid var(--line); margin: 18px 0; }
+
+/* ---------- Modals ---------- */
+.overlay { position: fixed; inset: 0; background: rgba(16,24,40,.45); display: grid; place-items: center; z-index: 50; padding: 20px; }
+.modal { background: var(--surface); border-radius: 16px; max-width: 640px; width: 100%; max-height: 90vh; overflow: auto; box-shadow: 0 20px 60px rgba(0,0,0,.25); }
+.modal-head { padding: 18px 22px 0; display: flex; align-items: center; }
+.modal-head h2 { margin: 0; font-size: 18px; }
+.modal-body { padding: 14px 22px 22px; }
+.x { border: 0; background: none; font-size: 22px; color: var(--muted); margin-left: auto; line-height: 1; }
+.drop { border: 2px dashed #cfd4e0; border-radius: 14px; padding: 34px 20px; text-align: center; transition: all .15s; cursor: pointer; }
+.drop.over { border-color: var(--accent); background: var(--accent-soft); }
+.drop strong { display: block; font-size: 16px; margin: 6px 0 2px; }
+.how { display: grid; gap: 10px; }
+.how-item { display: flex; gap: 12px; }
+.how-item .n { flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-weight: 700; font-size: 12px; display: grid; place-items: center; }
+.how-item b { display: block; }
+.how-phase { font-size: 11px; font-weight: 700; letter-spacing: .08em; color: var(--muted); margin: 12px 0 2px; }
+
+/* ---------- Toast ---------- */
+.toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: var(--text); color: #fff; padding: 10px 16px; border-radius: 10px; font-size: 14px; z-index: 60; box-shadow: var(--shadow); max-width: 90vw; }
+
+/* ---------- Responsive ---------- */
+@media (max-width: 1000px) {
+  .grid { grid-template-columns: minmax(0, 1fr); }
+  .chat { max-height: none; }
+  .chunks { max-height: 70vh; }
+  .lane { grid-template-columns: repeat(5, 1fr); }
+  .lane-label { grid-column: 1 / -1; flex-direction: row; gap: 8px; }
+}
+@media (max-width: 640px) {
+  .wrap { padding: 14px; }
+  .bar { padding: 10px 14px; }
+  .intro h1 { font-size: 21px; }
+  .intro p { font-size: 14px; }
+  .pipeline { padding: 12px; }
+  .lane { display: flex; overflow-x: auto; gap: 6px; scrollbar-width: none; }
+  .lane-label { flex: none; width: 46px; display: block; font-size: 10px; }
+  .lane-label span { display: none; }
+  .step { flex: none; font-size: 12px; padding: 6px 8px; white-space: nowrap; }
+  .hide-sm { display: none; }
+  .chat { min-height: 240px; padding: 14px; }
+  .doc { padding: 12px 14px; }
+  .doc-meta { white-space: normal; }
+}
 </style>
 </head>
 <body>
-<div class="layout">
 
-<!-- ===================== SIDEBAR: all the settings ===================== -->
-<aside>
-  <h2 style="margin-top:0">⚙️ Settings</h2>
-
-  <h3>1. Chunking</h3>
-  <label>Chunk size: <b id="sizeVal">500</b> characters</label>
-  <input id="chunkSize" type="range" min="100" max="2000" step="50" value="500">
-  <p class="muted">Small chunks are precise but lose context. Big chunks keep context but are less focused.</p>
-  <label>Chunk overlap: <b id="overlapVal">100</b> characters</label>
-  <input id="chunkOverlap" type="range" min="0" max="450" step="10" value="100">
-  <p class="muted">Text repeated between neighbouring chunks, so a sentence cut at the edge still appears whole once.</p>
-
-  <h3>2. Retrieval</h3>
-  <label>Chunks to retrieve (top-k): <b id="topkVal">4</b></label>
-  <input id="topK" type="range" min="1" max="10" step="1" value="4">
-  <label>Minimum similarity: <b id="simVal">0.25</b></label>
-  <input id="minSim" type="range" min="0" max="1" step="0.05" value="0.25">
-  <p class="muted">Chunks scoring below this count as "not relevant". If none pass, you get an error instead of a guess.</p>
-
-  <h3>3. LLM (writes the answer)</h3>
-  <select id="provider">
-    <option value="openrouter">OpenRouter</option>
-    <option value="grok">Grok (xAI)</option>
-  </select>
-  <div id="keyState" class="keystate"></div>
-  <p class="muted" id="embedInfo"></p>
-</aside>
-
-<!-- ===================== MAIN PAGE ===================== -->
-<main>
-  <h1>📚 Simple RAG Explainer</h1>
-  <p><b>RAG = Retrieval-Augmented Generation.</b> Instead of letting an AI answer from memory, we first
-     <b>find the relevant pieces of your document</b>, then ask the AI to answer <b>only from those pieces</b>.
-     It works in two phases:</p>
-  <div class="steps">
-    <div class="card"><b>INDEX</b> (once, when you upload)<br>
-      1. Upload a PDF → 2. Extract text → 3. Split into chunks → 4. Generate embeddings → 5. Store the vectors</div>
-    <div class="card"><b>ASK</b> (for every question)<br>
-      6. Accept a question → 7. Embed the question → 8. Retrieve similar chunks → 9. Pass them to the LLM → 10. Answer with sources</div>
+<header>
+  <div class="bar">
+    <div class="brand"><div class="logo">◆</div> RAG Explainer</div>
+    <div class="spacer"></div>
+    <button class="btn" id="howBtn">💡 <span class="hide-sm">How RAG works</span></button>
+    <button class="btn primary" id="uploadBtn">⬆ <span class="hide-sm">Use your own PDF</span></button>
   </div>
-  <p class="muted">The same embedding model is used for the chunks and for your question. Vectors from different models cannot be compared.</p>
+</header>
 
-  <!-- ---------- INDEX ---------- -->
-  <h2>Phase 1: INDEX your document</h2>
-  <div class="row">
-    <input id="file" type="file" accept=".pdf,.pptx">
-    <button id="indexBtn">Index this file</button>
-    <span class="muted">or</span>
-    <button id="sampleBtn" class="secondary">Use the sample PDF (Wireshark deck)</button>
+<div class="wrap">
+  <section class="intro">
+    <h1>Ask a document. See exactly how the AI finds the answer.</h1>
+    <p>This app answers <b>only</b> from the document's text. Watch each step light up below. Every answer shows the chunks it came from, and when the document doesn't cover your question, it tells you instead of guessing.</p>
+  </section>
+
+  <!-- ================= The 10-step pipeline ================= -->
+  <section class="pipeline" aria-label="RAG pipeline">
+    <div class="lane">
+      <div class="lane-label">INDEX <span>once per document</span></div>
+      <div class="step" data-step="1"><span class="n">1</span>Upload PDF</div>
+      <div class="step" data-step="2"><span class="n">2</span>Extract text</div>
+      <div class="step" data-step="3"><span class="n">3</span>Split into chunks</div>
+      <div class="step" data-step="4"><span class="n">4</span>Embed chunks</div>
+      <div class="step" data-step="5"><span class="n">5</span>Store vectors</div>
+    </div>
+    <div class="lane">
+      <div class="lane-label">ASK <span>every question</span></div>
+      <div class="step" data-step="6"><span class="n">6</span>Your question</div>
+      <div class="step" data-step="7"><span class="n">7</span>Embed question</div>
+      <div class="step" data-step="8"><span class="n">8</span>Find similar chunks</div>
+      <div class="step" data-step="9"><span class="n">9</span>LLM reads chunks</div>
+      <div class="step" data-step="10"><span class="n">10</span>Answer + sources</div>
+    </div>
+    <div class="narration" id="narration">⏳ <span>Getting the sample document ready...</span></div>
+  </section>
+
+  <!-- ================= Workspace ================= -->
+  <div class="grid">
+
+    <!-- ---------- LEFT: document + chat ---------- -->
+    <section class="panel" aria-label="Ask questions">
+      <div class="doc">
+        <div class="doc-icon">PDF</div>
+        <div class="doc-info">
+          <div class="doc-name" id="docName">Wireshark Essentials (sample)</div>
+          <div class="doc-meta" id="docMeta">Preparing...</div>
+        </div>
+        <a class="btn" href="/sample.pdf" target="_blank" id="viewDoc" title="Open the original PDF">View</a>
+      </div>
+
+      <div class="chat" id="chat">
+        <div class="empty" id="empty">
+          <h3>Ask anything about this document</h3>
+        </div>
+      </div>
+
+      <div class="suggest" id="suggest"></div>
+      <form class="composer" id="composer" autocomplete="off">
+        <input id="question" placeholder="Ask a question about the document..." aria-label="Your question" disabled>
+        <button class="btn primary" id="askBtn" disabled>Ask</button>
+      </form>
+    </section>
+
+    <!-- ---------- RIGHT: chunks + settings ---------- -->
+    <section class="panel" aria-label="Chunks and settings">
+      <div class="tabs">
+        <button class="tab on" data-tab="chunks">🧩 Chunks <span id="chunkCount"></span></button>
+        <button class="tab" data-tab="settings">⚙ Settings</button>
+      </div>
+
+      <!-- Chunks tab -->
+      <div class="tabpane" id="pane-chunks">
+        <div class="reindex hidden" id="reindexBar">Chunk settings changed. <button class="btn primary" id="reindexBtn2">Re-chunk now</button></div>
+        <div class="toolbar">
+          <div class="seg" id="filterSeg">
+            <button class="on" data-f="all">All chunks</button>
+            <button data-f="used" disabled>Last answer</button>
+          </div>
+          <span class="legend"><i></i>overlap with previous chunk</span>
+        </div>
+        <p class="small muted" id="chunkHelp" style="margin:-4px 0 10px">The document is cut into these pieces. Each one becomes a vector (a list of numbers capturing its meaning), so the app can find the ones closest to your question.</p>
+        <div class="chunks" id="chunks"></div>
+      </div>
+
+      <!-- Settings tab -->
+      <div class="tabpane hidden" id="pane-settings">
+        <div class="group-title">Chunking · changes the index</div>
+        <div class="field">
+          <div class="field-top">Chunk size <output id="sizeVal">500 chars</output></div>
+          <p>Small chunks are precise but lose context. Big chunks keep context but are less focused.</p>
+          <input id="chunkSize" type="range" min="100" max="2000" step="50" value="500">
+        </div>
+        <div class="field">
+          <div class="field-top">Chunk overlap <output id="overlapVal">100 chars</output></div>
+          <p>Text repeated between neighbouring chunks, so a sentence cut at an edge still appears whole once.</p>
+          <input id="chunkOverlap" type="range" min="0" max="450" step="10" value="100">
+        </div>
+        <button class="btn primary" id="reindexBtn" style="width:100%; justify-content:center">Re-chunk the document</button>
+
+        <hr class="sep">
+        <div class="group-title">Retrieval · applies to the next question</div>
+        <div class="field">
+          <div class="field-top">Chunks to retrieve <output id="topkVal">4</output></div>
+          <p>How many of the closest chunks to look at.</p>
+          <input id="topK" type="range" min="1" max="10" step="1" value="4">
+        </div>
+        <div class="field">
+          <div class="field-top">Minimum similarity <output id="simVal">0.25</output></div>
+          <p>Chunks scoring below this count as "not relevant". If none pass, you get a "not in the document" message instead of a guess.</p>
+          <input id="minSim" type="range" min="0" max="0.9" step="0.05" value="0.25">
+        </div>
+
+        <hr class="sep">
+        <div class="group-title">Answer model</div>
+        <select id="provider">
+          <option value="openrouter">OpenRouter</option>
+          <option value="grok">Grok (xAI)</option>
+        </select>
+        <div id="keyState" class="notice"></div>
+        <p class="small muted" id="embedInfo" style="margin-top:10px"></p>
+      </div>
+    </section>
   </div>
-  <p class="muted">PDF up to 4 MB (a .pptx also works). Changed the chunk sliders? Click "Index" again to re-chunk.</p>
-  <div id="indexLog" class="log hidden"></div>
-
-  <div id="indexed" class="hidden">
-    <div class="metrics">
-      <div class="metric"><div>Pages with text</div><div id="mPages"></div></div>
-      <div class="metric"><div>Chunks</div><div id="mChunks"></div></div>
-      <div class="metric"><div>Avg chunk length</div><div id="mAvg"></div></div>
-      <div class="metric"><div>Vector size</div><div id="mDim"></div></div>
-    </div>
-    <details open>
-      <summary>🔍 <b>See all chunks</b> (what the AI can search through)</summary>
-      <p class="muted" style="padding:0 14px">Each chunk was turned into a vector (a list of numbers that captures its meaning).
-         The vectors are kept in this browser tab, which is our vector store.</p>
-      <div id="chunkList" class="chunklist"></div>
-    </details>
-
-    <!-- ---------- ASK ---------- -->
-    <h2>Phase 2: ASK a question</h2>
-    <div class="row">
-      <input id="question" type="text" placeholder="e.g. What is the TCP three-way handshake?" style="flex:1; min-width:260px">
-      <button id="askBtn">Ask</button>
-    </div>
-    <div id="askLog" class="log hidden"></div>
-    <div id="result" class="hidden">
-      <h2>Step 10. Answer</h2>
-      <div id="answer" class="answer"></div>
-      <p id="sources" class="muted"></p>
-      <h2>Step 8. Chunks retrieved for this question</h2>
-      <p class="muted" id="simNote"></p>
-      <div id="retrieved"></div>
-    </div>
-  </div>
-</main>
 </div>
 
+<!-- ================= Upload modal ================= -->
+<div class="overlay hidden" id="uploadModal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="uploadTitle">
+    <div class="modal-head"><h2 id="uploadTitle">Use your own document</h2><button class="x" data-close>×</button></div>
+    <div class="modal-body">
+      <label class="drop" id="drop">
+        <div style="font-size:30px">📄</div>
+        <strong>Drop a PDF here, or click to choose</strong>
+        <span class="muted small">PDF or PowerPoint (.pptx), up to 4 MB. Text-based files only (not scans).</span>
+        <input type="file" id="file" accept=".pdf,.pptx" hidden>
+      </label>
+      <p class="small muted" style="margin:12px 0 0">Your file is only used to answer your questions in this tab. Nothing is saved.
+        <a href="#" id="backToSample">Go back to the sample document</a></p>
+    </div>
+  </div>
+</div>
+
+<!-- ================= How it works modal ================= -->
+<div class="overlay hidden" id="howModal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="howTitle">
+    <div class="modal-head"><h2 id="howTitle">How RAG works, in plain words</h2><button class="x" data-close>×</button></div>
+    <div class="modal-body">
+      <p class="muted" style="margin-top:0">A normal chatbot answers from memory and can make things up. <b>RAG (Retrieval-Augmented Generation)</b> first <b>looks up</b> the relevant parts of your document, then lets the AI answer <b>only from those parts</b>.</p>
+      <div class="how" id="howList"></div>
+    </div>
+  </div>
+</div>
+
+<div class="toast hidden" id="toast"></div>
+
 <script>
-// ===================================================================
-// Small helpers
-// ===================================================================
-const $ = (id) => document.getElementById(id);
-const esc = (s) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+/* =====================================================================
+   RAG Explainer, front end.
+   The Python API (app.py) does steps 2, 3, 4, 7 and 9.
+   This page does step 5 (keeps the vectors in memory = our vector store)
+   and step 8 (cosine similarity search), and shows everything.
+   ===================================================================== */
 
-// Our "vector store": the chunks + their vectors, kept in memory in this tab.
-let store = [];
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => [...document.querySelectorAll(s)];
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Keep the slider labels in sync, and the overlap always below the chunk size.
-function syncSliders() {
-  const size = +$("chunkSize").value;
-  $("chunkOverlap").max = size - 50;
-  if (+$("chunkOverlap").value > size - 50) $("chunkOverlap").value = size - 50;
-  $("sizeVal").textContent = size;
-  $("overlapVal").textContent = $("chunkOverlap").value;
-  $("topkVal").textContent = $("topK").value;
-  $("simVal").textContent = (+$("minSim").value).toFixed(2);
+// Plain-language explanation of every step (used by the narration line and the "How it works" modal).
+const STEPS = {
+  1: ["Upload a PDF", "You pick a document. We start with a sample deck about Wireshark."],
+  2: ["Extract text", "PyMuPDF reads the PDF and pulls out the plain text, page by page."],
+  3: ["Split into chunks", "The text is cut into small overlapping pieces, so we can later hand the AI only the parts that matter."],
+  4: ["Embed the chunks", "Each chunk is turned into a vector: a long list of numbers that captures its meaning. Similar meaning means similar numbers."],
+  5: ["Store the vectors", "The vectors are kept in a vector store (here, in your browser tab), ready to be searched."],
+  6: ["Your question", "You ask something in your own words."],
+  7: ["Embed the question", "Your question becomes a vector too, with the same model. Vectors from different models can't be compared."],
+  8: ["Find similar chunks", "We compare the question's vector with every chunk's vector (cosine similarity) and keep the closest ones above the threshold."],
+  9: ["The LLM reads the chunks", "Only those chunks are sent to the AI, with a strict rule: answer from this text only, or say it isn't there."],
+  10: ["Answer with sources", "You get the answer with the chunks it came from, so you can check it yourself."],
+};
+
+const SAMPLE_QUESTIONS = [
+  "What is Wireshark used for?",
+  "How does the TCP three-way handshake work?",
+  "Which display filter shows only DNS traffic?",
+  "What can Wireshark see in HTTPS traffic?",
+  "How do I start my first packet capture?",
+];
+const TRAP_QUESTION = "What's a good recipe for chocolate cake?";
+
+// ---------------------------------------------------------------------
+// App state
+// ---------------------------------------------------------------------
+const state = {
+  doc: null,          // { name, pages, isSample, file }
+  store: [],          // our vector store: [{ chunk_id, page, text, embedding }]
+  indexedWith: null,  // { size, overlap } used for the current index
+  lastScores: null,   // Map chunk_id -> { similarity, used }
+  lastQuestion: "",
+  filter: "all",
+  busy: false,
+  status: {},
+};
+
+// ---------------------------------------------------------------------
+// Pipeline animation + narration
+// ---------------------------------------------------------------------
+function setStep(n, mode = "active") {
+  const el = $(`.step[data-step="${n}"]`);
+  el.classList.remove("active", "done", "fail", "skip");
+  if (mode) el.classList.add(mode);
+  if (mode === "active") narrate(`<b>Step ${n} · ${STEPS[n][0]}.</b> ${STEPS[n][1]}`, "⏳");
 }
-["chunkSize", "chunkOverlap", "topK", "minSim"].forEach((id) => $(id).addEventListener("input", syncSliders));
+function resetSteps(from, to) { for (let i = from; i <= to; i++) setStep(i, null); }
+function narrate(html, icon = "💬") { $("#narration").innerHTML = `${icon} <span>${html}</span>`; }
+$$(".step").forEach((el) => {
+  const n = el.dataset.step;
+  el.title = `${STEPS[n][0]}: ${STEPS[n][1]}`;
+  el.addEventListener("click", () => narrate(`<b>Step ${n} · ${STEPS[n][0]}.</b> ${STEPS[n][1]}`, "💡"));
+});
 
-function log(el, line, reset = false) {
-  el.classList.remove("hidden");
-  el.textContent = (reset ? "" : el.textContent + "\n") + line;
+function toast(msg) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.classList.remove("hidden");
+  clearTimeout(t._h);
+  t._h = setTimeout(() => t.classList.add("hidden"), 4000);
 }
 
-// Call our Python API and turn errors into readable messages.
+// ---------------------------------------------------------------------
+// Talking to the Python API
+// ---------------------------------------------------------------------
 async function api(path, options) {
   const res = await fetch(path, options);
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.detail || `Server error ${res.status}`);
+  if (!res.ok) throw new Error(data.detail || `Server error (${res.status})`);
   return data;
 }
 
-// Show which API keys the server has (never the keys themselves).
-let status = {};
 async function loadStatus() {
-  status = await api("/api/status").catch(() => ({}));
-  $("embedInfo").textContent = status.embedding_model ? `Embedding model: ${status.embedding_model} (via OpenRouter)` : "";
-  showKeyState();
+  state.status = await api("/api/status").catch(() => ({}));
+  $("#embedInfo").textContent = state.status.embedding_model
+    ? `Embedding model: ${state.status.embedding_model}. The same model is used for chunks and questions.` : "";
+  renderKeyState();
 }
-function showKeyState() {
-  const p = $("provider").value;
-  const hasKey = p === "grok" ? status.grok_key : status.openrouter_key;
-  const box = $("keyState");
-  if (!status.openrouter_key) {
-    box.style.background = "var(--err)";
-    box.textContent = "OPENROUTER_API_KEY is not set on the server. It is needed for embeddings. Add it in Vercel → Settings → Environment Variables, then redeploy.";
-  } else if (!hasKey) {
-    box.style.background = "var(--err)";
-    box.textContent = "XAI_API_KEY is not set, so Grok can't be used. Pick OpenRouter or add the key.";
+function renderKeyState() {
+  const s = state.status, p = $("#provider").value, box = $("#keyState");
+  if (!s.openrouter_key) {
+    box.className = "notice bad";
+    box.textContent = "OPENROUTER_API_KEY is not set on the server. It's needed for embeddings. Add it in Vercel → Settings → Environment Variables, then redeploy.";
+  } else if (p === "grok" && !s.grok_key) {
+    box.className = "notice bad";
+    box.textContent = "XAI_API_KEY is not set, so Grok can't answer. Switch to OpenRouter or add the key.";
   } else {
-    box.style.background = "var(--ok)";
-    box.textContent = `API key found. Model: ${status.llm_models[p]}`;
+    box.className = "notice ok";
+    box.textContent = `Ready · model ${s.llm_models[p]}`;
   }
 }
-$("provider").addEventListener("change", showKeyState);
+$("#provider").addEventListener("change", renderKeyState);
 
-// ===================================================================
-// INDEX phase (steps 1-5)
-// ===================================================================
-async function indexFile(file) {
-  const logEl = $("indexLog");
-  $("indexed").classList.add("hidden");
-  $("result").classList.add("hidden");
-  const size = $("chunkSize").value, overlap = $("chunkOverlap").value;
-  log(logEl, `Step 1. Uploading "${file.name}" (${(file.size / 1024).toFixed(0)} KB)...`, true);
-  log(logEl, `Steps 2-4. Server extracts text with PyMuPDF, splits it into ${size}-char chunks with ${overlap}-char overlap, and embeds each chunk...`);
+// ---------------------------------------------------------------------
+// INDEX: steps 1-5
+// ---------------------------------------------------------------------
+async function indexDocument({ file = null } = {}) {
+  if (state.busy) return;
+  state.busy = true;
+  setComposer(false);
+  const size = +$("#chunkSize").value, overlap = +$("#chunkOverlap").value;
+  const isSample = !file;
 
-  const form = new FormData();
-  form.append("file", file);
-  form.append("chunk_size", size);
-  form.append("chunk_overlap", overlap);
+  resetSteps(1, 10);
+  state.lastScores = null;
+  setFilter("all");
+  $("#reindexBar").classList.add("hidden");
+  $("#docName").textContent = isSample ? "Wireshark Essentials (sample)" : file.name;
+  $("#docMeta").textContent = "Indexing...";
+  $("#viewDoc").classList.toggle("hidden", !isSample);
+  $("#chunks").innerHTML = Array(5).fill('<div class="skel"></div>').join("");
+  $("#chunkCount").textContent = "";
+
   try {
-    const data = await api("/api/index", { method: "POST", body: form });
-    store = data.chunks; // STEP 5: store the vectors (here: in this tab's memory)
-    log(logEl, `Step 5. Stored ${store.length} chunk vectors in the in-browser vector store. ✅ Done!`);
-    showChunks(data);
+    setStep(1); await sleep(350); setStep(1, "done");
+    setStep(2); await sleep(350);
+    const form = new FormData();
+    form.append("chunk_size", size);
+    form.append("chunk_overlap", overlap);
+    let request;
+    if (isSample) {
+      request = api("/api/sample", { method: "POST", body: form });
+    } else {
+      form.append("file", file);
+      request = api("/api/index", { method: "POST", body: form });
+    }
+    // Steps 2-4 happen on the server in one request; animate while we wait.
+    setStep(2, "done"); setStep(3); await sleep(400); setStep(3, "done"); setStep(4);
+    const data = await request;
+    setStep(4, "done");
+
+    setStep(5); await sleep(300);
+    state.store = data.chunks;                 // STEP 5: this array is our vector store
+    state.indexedWith = { size, overlap };
+    state.doc = { name: isSample ? "Wireshark Essentials (sample)" : data.filename, pages: data.pages, isSample, file };
+    setStep(5, "done");
+
+    $("#docMeta").textContent = `${data.pages} pages · ${state.store.length} chunks · ${size}-char chunks, ${overlap} overlap`;
+    renderChunks();
+    renderEmpty();
+    narrate(`<b>Indexed!</b> The document was cut into <b>${state.store.length} chunks</b>, and each one is now a vector of ${state.store[0].embedding.length} numbers. Ask a question to start the ASK steps.`, "✅");
+    setComposer(true);
   } catch (err) {
-    log(logEl, `❌ Indexing failed: ${err.message}`);
+    $$(".step.active").forEach((el) => el.classList.replace("active", "fail"));
+    $("#docMeta").textContent = "Indexing failed";
+    $("#chunks").innerHTML = `<div class="notice bad">${esc(err.message)}</div>`;
+    narrate(`<b>Indexing failed.</b> ${esc(err.message)}`, "⚠️");
+  } finally {
+    state.busy = false;
   }
 }
 
-function showChunks(data) {
-  $("mPages").textContent = data.pages;
-  $("mChunks").textContent = store.length;
-  $("mAvg").textContent = Math.round(store.reduce((n, c) => n + c.text.length, 0) / store.length) + " chars";
-  $("mDim").textContent = store[0].embedding.length + " numbers";
-  $("chunkList").innerHTML = store.map((c) => `
-    <details>
-      <summary><b>Chunk #${c.chunk_id}</b> · page ${c.page} · ${c.text.length} chars</summary>
-      <pre>${esc(c.text)}</pre>
-      <pre class="muted">Vector (first 6 of ${c.embedding.length} numbers): [${c.embedding.slice(0, 6).join(", ")}, ...]</pre>
-    </details>`).join("");
-  $("indexed").classList.remove("hidden");
+function setComposer(on) {
+  $("#question").disabled = !on;
+  $("#askBtn").disabled = !on;
+  $$(".chip").forEach((c) => (c.disabled = !on));
 }
 
-$("indexBtn").addEventListener("click", () => {
-  const f = $("file").files[0];
-  if (!f) return alertBox("Choose a PDF first, or use the sample.");
-  indexFile(f);
-});
-$("sampleBtn").addEventListener("click", async () => {
-  const blob = await (await fetch("/sample.pdf")).blob();
-  indexFile(new File([blob], "Wireshark_Essentials_ECCU_deck.pdf", { type: "application/pdf" }));
-});
-function alertBox(msg) { log($("indexLog"), "⚠️ " + msg, true); }
+// ---------------------------------------------------------------------
+// Chunk viewer
+// ---------------------------------------------------------------------
+// How many characters at the start of `cur` repeat the end of `prev` (the overlap).
+function overlapLength(prev, cur) {
+  if (!prev || prev.page !== cur.page) return 0;
+  const max = Math.min(prev.text.length, cur.text.length, state.indexedWith.overlap + 60);
+  for (let k = max; k >= 8; k--) if (prev.text.endsWith(cur.text.slice(0, k))) return k;
+  return 0;
+}
 
-// ===================================================================
-// ASK phase (steps 6-10)
-// ===================================================================
+// Words from the question, to highlight inside retrieved chunks.
+function keywords(q) {
+  const stop = new Set("what which when where who whom whose why how does do did is are was were the a an of to in on for and or with from by about into my your this that these those can could should would will shall i you it its be been being as at me show only use used".split(" "));
+  return [...new Set(q.toLowerCase().match(/[a-z0-9.]{3,}/g) || [])].filter((w) => !stop.has(w));
+}
+
+function highlight(text, kws) {
+  let html = esc(text);
+  for (const w of kws) {
+    const re = new RegExp(`(${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "gi");
+    html = html.replace(re, '<mark class="kw">$1</mark>');
+  }
+  return html;
+}
+
+function renderChunks() {
+  const scores = state.lastScores;
+  let list = state.store.map((c, i) => ({ ...c, prev: state.store[i - 1] }));
+  if (state.filter === "used" && scores) {
+    list = list.filter((c) => scores.has(c.chunk_id)).sort((a, b) => scores.get(b.chunk_id).similarity - scores.get(a.chunk_id).similarity);
+  }
+  const kws = scores ? keywords(state.lastQuestion) : [];
+  $("#chunkCount").textContent = `(${state.store.length})`;
+  $("#chunks").innerHTML = list.map((c) => {
+    const s = scores && scores.get(c.chunk_id);
+    const ov = overlapLength(c.prev, c);
+    const body = (ov ? `<mark class="ov">${esc(c.text.slice(0, ov))}</mark>` : "") + highlight(c.text.slice(ov), s ? kws : []);
+    const score = s ? `<span class="score">${s.similarity.toFixed(2)}
+        <span class="meter"><span style="width:${Math.max(0, Math.min(1, s.similarity)) * 100}%;background:${s.used ? "var(--ok)" : "var(--bad)"}"></span></span>
+        <span class="badge ${s.used ? "in" : "out"}">${s.used ? "sent to AI" : "too far"}</span></span>` : "";
+    return `<article class="card ${s ? (s.used ? "used" : "below") : ""}" id="chunk-${c.chunk_id}">
+      <div class="card-head"><span class="card-id">#${c.chunk_id}</span> page ${c.page} · ${c.text.length} chars ${score}</div>
+      <div class="card-text">${body}</div>
+      ${c.text.length > 220 ? '<button class="more">Show more</button>' : ""}
+    </article>`;
+  }).join("");
+}
+$("#chunks").addEventListener("click", (e) => {
+  if (!e.target.classList.contains("more")) return;
+  const card = e.target.closest(".card");
+  card.classList.toggle("open");
+  e.target.textContent = card.classList.contains("open") ? "Show less" : "Show more";
+});
+
+function setFilter(f) {
+  state.filter = f;
+  $$("#filterSeg button").forEach((b) => b.classList.toggle("on", b.dataset.f === f));
+  $('#filterSeg [data-f="used"]').disabled = !state.lastScores;
+  if (state.store.length) renderChunks();
+}
+$("#filterSeg").addEventListener("click", (e) => { if (e.target.dataset.f && !e.target.disabled) setFilter(e.target.dataset.f); });
+
+function showChunk(id) {
+  switchTab("chunks");
+  if (state.filter === "used" && !(state.lastScores && state.lastScores.has(id))) setFilter("all");
+  const el = $(`#chunk-${id}`);
+  if (!el) return;
+  el.scrollIntoView({ behavior: "smooth", block: "center" });
+  el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash", "open");
+}
+
+// ---------------------------------------------------------------------
+// Chat
+// ---------------------------------------------------------------------
+function renderEmpty() {
+  const isOwn = state.doc && !state.doc.isSample;
+  $("#chat").innerHTML = `<div class="empty" id="empty">
+      <div style="font-size:30px">💬</div>
+      <h3>Ask anything about ${isOwn ? "your document" : "this Wireshark deck"}</h3>
+      <div class="muted small">${isOwn ? "Type a question below." : "Pick a suggested question below, or type your own."}<br>
+      Try the 🧪 one too: it's not in the document, so you'll see the "not found" message.</div></div>`;
+  // Suggested questions stay visible above the input box (sample document only).
+  $("#suggest").innerHTML = isOwn ? "" :
+    SAMPLE_QUESTIONS.map((q) => `<button class="chip" type="button">${esc(q)}</button>`).join("")
+    + `<button class="chip trap" type="button" title="Not in the document: see what happens">🧪 ${esc(TRAP_QUESTION)}</button>`;
+}
+$("#suggest").addEventListener("click", (e) => {
+  const chip = e.target.closest(".chip");
+  if (chip && !chip.disabled) ask(chip.textContent.replace("🧪 ", ""));
+});
+$("#chat").addEventListener("click", (e) => {
+  const cite = e.target.closest(".cite");
+  if (cite) showChunk(+cite.dataset.id);
+});
+
+function addMessage(html, cls) {
+  $("#empty")?.remove();
+  const div = document.createElement("div");
+  div.className = cls;
+  div.innerHTML = html;
+  $("#chat").appendChild(div);
+  $("#chat").scrollTop = $("#chat").scrollHeight;
+  return div;
+}
+
+// Turn "[Chunk #3]" in the answer into clickable chips.
+function withCitations(text) {
+  return esc(text).replace(/\[Chunks? ?#?([\d,\s#]+)\]/gi, (_, ids) =>
+    ids.split(/[,\s#]+/).filter(Boolean).map((id) => `<button class="cite" data-id="${id}">#${id}</button>`).join(""));
+}
 
 // STEP 8: cosine similarity. 1 = same meaning, 0 = unrelated.
 function cosine(a, b) {
@@ -258,76 +667,154 @@ function cosine(a, b) {
   return dot / (Math.sqrt(na) * Math.sqrt(nb) || 1);
 }
 
-async function ask() {
-  const question = $("question").value.trim(); // STEP 6
-  if (!question || !store.length) return;
-  const topK = +$("topK").value, minSim = +$("minSim").value;
-  const logEl = $("askLog");
-  $("result").classList.add("hidden");
-  $("askBtn").disabled = true;
+// ---------------------------------------------------------------------
+// ASK: steps 6-10
+// ---------------------------------------------------------------------
+async function ask(question) {
+  question = (question || "").trim();
+  if (!question || state.busy || !state.store.length) return;
+  state.busy = true;
+  setComposer(false);
+  $("#question").value = "";
+  resetSteps(6, 10);
+
+  addMessage(esc(question), "msg-q");
+  const reply = addMessage('<div class="typing"><i></i><i></i><i></i></div>', "msg-a");
+  const topK = +$("#topK").value, minSim = +$("#minSim").value;
+
   try {
-    log(logEl, "Step 7. Turning your question into a vector with the same embedding model...", true);
+    setStep(6); await sleep(250); setStep(6, "done");
+
+    setStep(7);
     const { embedding } = await api("/api/embed-query", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question }),
     });
+    setStep(7, "done");
 
-    log(logEl, `Step 8. Comparing it with all ${store.length} chunk vectors and keeping the top ${topK}...`);
-    const retrieved = store
+    setStep(8); await sleep(350);
+    const ranked = state.store
       .map((c) => ({ ...c, similarity: cosine(embedding, c.embedding) }))
       .sort((a, b) => b.similarity - a.similarity)
       .slice(0, topK);
-    const used = retrieved.filter((c) => c.similarity >= minSim);
+    const used = ranked.filter((c) => c.similarity >= minSim);
+    state.lastQuestion = question;
+    state.lastScores = new Map(ranked.map((c) => [c.chunk_id, { similarity: c.similarity, used: c.similarity >= minSim }]));
+    setFilter("used");
+    switchTab("chunks");
+    setStep(8, "done");
 
-    let result;
     if (!used.length) {
-      // Guard 1: nothing is similar enough, so we don't even ask the LLM.
-      log(logEl, `No chunk reached the minimum similarity of ${minSim.toFixed(2)}. Skipping the LLM.`);
-      result = { ok: false, answer:
-        `Sorry, I couldn't find anything about this in the document. The closest chunk only had a similarity of ` +
-        `${retrieved[0].similarity.toFixed(2)}, below the threshold of ${minSim.toFixed(2)}. ` +
-        `Try rephrasing, or lower the threshold in the sidebar.` };
-    } else {
-      log(logEl, `Step 9. Sending ${used.length} chunk(s) to the LLM with the rule "answer only from these"...`);
-      result = await api("/api/answer", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question, provider: $("provider").value,
-          chunks: used.map(({ chunk_id, page, text }) => ({ chunk_id, page, text })) }),
-      });
+      // Guard 1: nothing is close enough, so we don't even ask the LLM.
+      setStep(9, "skip");
+      setStep(10, "done");
+      reply.className = "msg-a notfound";
+      reply.innerHTML = `<div class="msg-title">⚠ Not found in the document</div>
+        <div class="msg-body">I couldn't find anything about this in the document, so I won't guess.
+The closest chunk only scored <b>${ranked[0].similarity.toFixed(2)}</b>, below the minimum of <b>${minSim.toFixed(2)}</b>.</div>
+        <div class="sources">Try rephrasing, ask about something the document covers, or lower "Minimum similarity" in Settings.</div>`;
+      narrate(`<b>No chunk was similar enough</b> (best ${ranked[0].similarity.toFixed(2)} &lt; ${minSim.toFixed(2)}), so the AI was <b>not</b> asked. This is how RAG avoids made-up answers.`, "🛑");
+      return;
     }
-    log(logEl, "Step 10. Done ✅");
-    showResult(result, retrieved, used, minSim);
+
+    setStep(9);
+    const result = await api("/api/answer", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question, provider: $("#provider").value,
+        chunks: used.map(({ chunk_id, page, text }) => ({ chunk_id, page, text })) }),
+    });
+    setStep(9, "done");
+    setStep(10, "done");
+
+    if (result.ok) {
+      const pages = [...new Set(used.map((c) => c.page))].sort((a, b) => a - b);
+      reply.className = "msg-a ok";
+      reply.innerHTML = `<div class="msg-title">✓ Answer from the document</div>
+        <div class="msg-body">${withCitations(result.answer)}</div>
+        <div class="sources">Based on ${used.map((c) => `<button class="cite" data-id="${c.chunk_id}">#${c.chunk_id}</button>`).join("")}
+          · page${pages.length > 1 ? "s" : ""} ${pages.join(", ")}</div>`;
+      narrate(`<b>Done.</b> ${used.length} of ${ranked.length} retrieved chunks were close enough and sent to the AI. Click a <b>#number</b> to see the exact text it used.`, "✅");
+    } else {
+      // Guard 2: the chunks were related, but the AI says they don't contain the answer.
+      reply.className = "msg-a notfound";
+      reply.innerHTML = `<div class="msg-title">⚠ Not found in the document</div>
+        <div class="msg-body">${esc(result.answer)}</div>`;
+      narrate("<b>The AI checked the closest chunks</b> and found they don't actually answer the question, so it refused to guess.", "🛑");
+    }
   } catch (err) {
-    log(logEl, `❌ ${err.message}`);
+    $$(".step.active").forEach((el) => el.classList.replace("active", "fail"));
+    reply.className = "msg-a error";
+    reply.innerHTML = `<div class="msg-title">Something went wrong</div><div class="msg-body">${esc(err.message)}</div>`;
+    narrate(`<b>Error.</b> ${esc(err.message)}`, "⚠️");
   } finally {
-    $("askBtn").disabled = false;
+    state.busy = false;
+    setComposer(true);
+    $("#chat").scrollTop = $("#chat").scrollHeight;
+    $("#question").focus({ preventScroll: true });
   }
 }
+$("#composer").addEventListener("submit", (e) => { e.preventDefault(); ask($("#question").value); });
 
-function showResult(result, retrieved, used, minSim) {
-  const box = $("answer");
-  box.className = "answer " + (result.ok ? "ok" : "err");
-  box.textContent = result.answer;
-  $("sources").textContent = result.ok
-    ? "Sources: " + used.map((c) => `Chunk #${c.chunk_id}`).join(", ") +
-      " · pages " + [...new Set(used.map((c) => c.page))].sort((a, b) => a - b).join(", ")
-    : "";
-  $("simNote").textContent = `Similarity goes from 0 (unrelated) to 1 (same meaning). Only chunks with at least ${minSim.toFixed(2)} were sent to the LLM.`;
-  $("retrieved").innerHTML = retrieved.map((c) => {
-    const passed = c.similarity >= minSim;
-    return `<details ${passed ? "open" : ""}>
-      <summary>Chunk #${c.chunk_id} · page ${c.page} · similarity <b>${c.similarity.toFixed(3)}</b>
-        <span class="pill ${passed ? "in" : "out"}">${passed ? "✅ sent to LLM" : "❌ below threshold"}</span></summary>
-      <div class="bar"><span style="width:${Math.max(0, Math.min(1, c.similarity)) * 100}%"></span></div>
-      <pre>${esc(c.text)}</pre></details>`;
-  }).join("");
-  $("result").classList.remove("hidden");
+// ---------------------------------------------------------------------
+// Tabs, settings, modals
+// ---------------------------------------------------------------------
+function switchTab(name) {
+  $$(".tab").forEach((t) => t.classList.toggle("on", t.dataset.tab === name));
+  $("#pane-chunks").classList.toggle("hidden", name !== "chunks");
+  $("#pane-settings").classList.toggle("hidden", name !== "settings");
 }
+$$(".tab").forEach((t) => t.addEventListener("click", () => switchTab(t.dataset.tab)));
 
-$("askBtn").addEventListener("click", ask);
-$("question").addEventListener("keydown", (e) => { if (e.key === "Enter") ask(); });
+function syncSliders() {
+  const size = +$("#chunkSize").value;
+  $("#chunkOverlap").max = Math.min(size - 50, 1000);
+  if (+$("#chunkOverlap").value > size - 50) $("#chunkOverlap").value = size - 50;
+  $("#sizeVal").textContent = `${size} chars`;
+  $("#overlapVal").textContent = `${$("#chunkOverlap").value} chars`;
+  $("#topkVal").textContent = $("#topK").value;
+  $("#simVal").textContent = (+$("#minSim").value).toFixed(2);
+  const w = state.indexedWith;
+  $("#reindexBar").classList.toggle("hidden", !w || (w.size === size && w.overlap === +$("#chunkOverlap").value));
+}
+["#chunkSize", "#chunkOverlap", "#topK", "#minSim"].forEach((s) => $(s).addEventListener("input", syncSliders));
 
+function reindex() {
+  switchTab("chunks");
+  indexDocument(state.doc && !state.doc.isSample ? { file: state.doc.file } : {});
+}
+$("#reindexBtn").addEventListener("click", reindex);
+$("#reindexBtn2").addEventListener("click", reindex);
+
+function openModal(id) { $(id).classList.remove("hidden"); }
+function closeModals() { $$(".overlay").forEach((o) => o.classList.add("hidden")); }
+$$(".overlay").forEach((o) => o.addEventListener("click", (e) => { if (e.target === o || e.target.hasAttribute("data-close")) closeModals(); }));
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModals(); });
+
+$("#howBtn").addEventListener("click", () => openModal("#howModal"));
+$("#howList").innerHTML = Object.entries(STEPS).map(([n, [t, d]]) =>
+  (n === "1" ? '<div class="how-phase">INDEX · once per document</div>' : n === "6" ? '<div class="how-phase">ASK · every question</div>' : "")
+  + `<div class="how-item"><span class="n">${n}</span><div><b>${t}</b><span class="muted small">${d}</span></div></div>`).join("");
+
+$("#uploadBtn").addEventListener("click", () => openModal("#uploadModal"));
+function takeFile(file) {
+  if (!file) return;
+  if (!/\.(pdf|pptx)$/i.test(file.name)) return toast("Please choose a .pdf or .pptx file.");
+  if (file.size > 4 * 1024 * 1024) return toast("That file is over 4 MB. Please pick a smaller one.");
+  closeModals();
+  indexDocument({ file });
+}
+$("#file").addEventListener("change", (e) => takeFile(e.target.files[0]));
+const drop = $("#drop");
+["dragenter", "dragover"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", (e) => takeFile(e.dataTransfer.files[0]));
+$("#backToSample").addEventListener("click", (e) => { e.preventDefault(); closeModals(); indexDocument(); });
+
+// ---------------------------------------------------------------------
+// Start: load the sample so visitors can try it right away
+// ---------------------------------------------------------------------
 syncSliders();
-loadStatus();
+renderEmpty();
+loadStatus().then(() => indexDocument());
 </script>
 </body>
 </html>

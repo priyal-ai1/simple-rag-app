@@ -1,211 +1,139 @@
 """
-app.py - the Streamlit web page for the simple RAG app.
+app.py - the web server for the Vercel version of the RAG app (FastAPI).
 
-Run it with:   streamlit run app.py
+Vercel finds this file automatically because it is named app.py and defines a
+FastAPI object called `app`.
 
-This file only deals with the screen: sidebar settings, the upload box, the
-chunk viewer and the question box. All the RAG logic is in rag_core.py.
+Run it on your own computer with:
+    uvicorn app:app --reload
+and open http://localhost:8000
+
+Endpoints:
+    GET  /                 the web page (web/index.html)
+    GET  /sample.pdf       the sample document
+    GET  /api/status       which API keys are set (never the keys themselves)
+    POST /api/index        steps 2-4: extract, chunk, embed an uploaded file
+    POST /api/embed-query  step 7: embed the question with the same model
+    POST /api/answer       step 9: send the retrieved chunks to the LLM
 """
 
 import os
+from pathlib import Path
 
-import streamlit as st
 from dotenv import load_dotenv
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
 
-import rag_core
+import rag_web
 
-# Load API keys from a .env file (if there is one) into environment variables.
-load_dotenv()
+load_dotenv()  # read API keys from .env when running locally
 
-# When deployed on Streamlit Community Cloud, keys live in "Secrets" instead of
-# a .env file. Copy them into environment variables so rag_core can read them.
-try:
-    for _key, _value in st.secrets.items():
-        if isinstance(_value, str):
-            os.environ.setdefault(_key, _value)
-except Exception:
-    pass  # no secrets file locally, which is fine
+HERE = Path(__file__).parent
+SAMPLE_PDF = HERE / "sample_data" / "Wireshark_Essentials_ECCU_deck.pdf"
+MAX_UPLOAD_BYTES = 4 * 1024 * 1024  # Vercel accepts request bodies up to 4.5 MB
 
-st.set_page_config(page_title="Simple RAG Explainer", page_icon="📚", layout="wide")
+app = FastAPI(title="Simple RAG Explainer")
 
-# ---------------------------------------------------------------------------
-# Sidebar: every setting you can play with
-# ---------------------------------------------------------------------------
-with st.sidebar:
-    st.header("⚙️ Settings")
 
-    st.subheader("1. Chunking")
-    chunk_size = st.slider(
-        "Chunk size (characters)", min_value=100, max_value=2000, value=500, step=50,
-        help="How many characters go into each chunk. Small chunks are precise but "
-        "may lose context. Large chunks keep context but are less focused.",
-    )
-    chunk_overlap = st.slider(
-        "Chunk overlap (characters)", min_value=0, max_value=chunk_size - 50,
-        value=min(100, chunk_size - 50), step=10,
-        help="How many characters are repeated between neighbouring chunks, so a "
-        "sentence cut at a boundary still appears whole in one of them.",
-    )
+@app.get("/", include_in_schema=False)
+def home():
+    return FileResponse(HERE / "web" / "index.html")
 
-    st.subheader("2. Embedding model")
-    embedding_provider = st.radio(
-        "Turns text into numbers (vectors)",
-        options=["local", "openrouter"],
-        format_func=lambda p: "Local MiniLM (free, no key)" if p == "local" else "OpenRouter API",
-        help="The SAME model is used for the chunks and for your question. "
-        "Vectors from different models cannot be compared.",
-    )
 
-    st.subheader("3. Retrieval")
-    top_k = st.slider("Chunks to retrieve (top-k)", 1, 10, 4,
-                      help="How many of the most similar chunks to look at.")
-    min_similarity = st.slider(
-        "Minimum similarity", 0.0, 1.0, 0.30, 0.05,
-        help="Chunks below this score are treated as 'not relevant'. If no chunk "
-        "passes, the app shows an error instead of guessing.",
-    )
+@app.get("/sample.pdf", include_in_schema=False)
+def sample_pdf():
+    return FileResponse(SAMPLE_PDF, media_type="application/pdf", filename=SAMPLE_PDF.name)
 
-    st.subheader("4. LLM (writes the answer)")
-    llm_provider = st.radio(
-        "Provider", options=["openrouter", "grok"],
-        format_func=lambda p: "OpenRouter" if p == "openrouter" else "Grok (xAI)",
-    )
-    _, key, model = rag_core.llm_settings(llm_provider)
-    if key:
-        st.success(f"API key found. Model: `{model}`")
-    else:
-        key_name = "XAI_API_KEY" if llm_provider == "grok" else "OPENROUTER_API_KEY"
-        st.error(f"`{key_name}` is not set. Add it to your .env file (see README).")
 
-# ---------------------------------------------------------------------------
-# Page header + a short explanation of what RAG is
-# ---------------------------------------------------------------------------
-st.title("📚 Simple RAG Explainer")
-st.markdown(
-    "**RAG = Retrieval-Augmented Generation.** Instead of letting an AI answer from "
-    "memory, we first **find the relevant pieces of your document**, then ask the AI "
-    "to answer **only from those pieces**. It works in two phases:"
-)
-col_a, col_b = st.columns(2)
-col_a.info(
-    "**INDEX** (once, when you upload)\n\n"
-    "1. Upload a PDF → 2. Extract text → 3. Split into chunks → "
-    "4. Generate embeddings → 5. Store in ChromaDB"
-)
-col_b.info(
-    "**ASK** (for every question)\n\n"
-    "6. Accept a question → 7. Embed the question → 8. Retrieve similar chunks → "
-    "9. Pass them to the LLM → 10. Answer with source references"
-)
+@app.get("/api/status")
+def status():
+    """Tell the page which providers are ready, so it can warn early."""
+    return {
+        "openrouter_key": bool(os.getenv("OPENROUTER_API_KEY")),
+        "grok_key": bool(os.getenv("XAI_API_KEY")),
+        "embedding_model": rag_web.embedding_model(),
+        "llm_models": {"openrouter": rag_web.llm_settings("openrouter")[2],
+                       "grok": rag_web.llm_settings("grok")[2]},
+    }
 
-# ---------------------------------------------------------------------------
-# INDEX phase
-# ---------------------------------------------------------------------------
-st.header("Phase 1: INDEX your document")
-uploaded = st.file_uploader("**Step 1.** Upload a PDF (a .pptx also works)", type=["pdf", "pptx"])
 
-if uploaded is None:
-    st.caption("No file yet. Try the sample PDF in the `sample_data` folder.")
-    st.stop()
+@app.post("/api/index")
+async def index_document(
+    file: UploadFile = File(...),
+    chunk_size: int = Form(500),
+    chunk_overlap: int = Form(100),
+):
+    """INDEX phase, steps 2-4. Step 5 (storing) happens in the browser."""
+    data = await file.read()
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(413, "File is larger than 4 MB, which is Vercel's upload limit.")
+    if not 0 <= chunk_overlap < chunk_size:
+        raise HTTPException(400, "Chunk overlap must be smaller than chunk size.")
 
-file_bytes = uploaded.getvalue()
-collection_name = rag_core.collection_name_for(file_bytes, chunk_size, chunk_overlap, embedding_provider)
-
-# Only re-index when the file or a chunking/embedding setting changed.
-if st.session_state.get("collection_name") != collection_name:
     try:
-        with st.status("Indexing your document...", expanded=True) as status:
-            st.write("**Step 2.** Extracting text with PyMuPDF...")
-            pages = rag_core.extract_pages(file_bytes, uploaded.name)
-            if not pages:
-                status.update(label="No text found", state="error")
-                st.error("This file has no selectable text (it may be scanned images).")
-                st.stop()
-            st.write(f"Found text on {len(pages)} pages.")
-
-            st.write(f"**Step 3.** Splitting into chunks of {chunk_size} chars "
-                     f"with {chunk_overlap} chars overlap...")
-            chunks = rag_core.chunk_pages(pages, chunk_size, chunk_overlap)
-            st.write(f"Created {len(chunks)} chunks.")
-
-            st.write("**Step 4 + 5.** Generating embeddings and storing them in ChromaDB "
-                     "(the first run downloads the local model, so it can take a minute)...")
-            rag_core.build_index(chunks, collection_name, embedding_provider)
-            status.update(label=f"Indexed {len(chunks)} chunks ✅", state="complete", expanded=False)
-    except Exception as err:  # show a friendly message instead of a crash
-        st.error(f"Indexing failed: {err}")
-        st.stop()
-
-    st.session_state.collection_name = collection_name
-    st.session_state.pages = pages
-    st.session_state.chunks = chunks
-
-pages = st.session_state.pages
-chunks = st.session_state.chunks
-
-# Quick numbers about the document
-m1, m2, m3 = st.columns(3)
-m1.metric("Pages with text", len(pages))
-m2.metric("Chunks", len(chunks))
-m3.metric("Avg chunk length", f"{sum(len(c.text) for c in chunks) // max(len(chunks), 1)} chars")
-
-# The chunk viewer
-with st.expander(f"🔍 See all {len(chunks)} chunks (what the AI can search through)", expanded=True):
-    st.caption(
-        "Each chunk is stored in ChromaDB with its embedding. Change the chunk size or "
-        "overlap in the sidebar and watch these change. Overlapping text is repeated "
-        "at the start of the next chunk."
-    )
-    for c in chunks:
-        st.markdown(f"**Chunk #{c.chunk_id}** · page {c.page} · {len(c.text)} chars")
-        st.text(c.text)
-        st.divider()
-
-# ---------------------------------------------------------------------------
-# ASK phase
-# ---------------------------------------------------------------------------
-st.header("Phase 2: ASK a question")
-question = st.text_input("**Step 6.** Type your question about the document")
-
-if not question:
-    st.stop()
-
-with st.spinner("Steps 7-9: embedding your question, finding chunks, asking the LLM..."):
-    try:
-        result = rag_core.answer_question(
-            question=question,
-            collection_name=st.session_state.collection_name,
-            embedding_provider=embedding_provider,
-            llm_provider=llm_provider,
-            top_k=top_k,
-            min_similarity=min_similarity,
-        )
+        pages = rag_web.extract_pages(data, file.filename or "upload.pdf")  # step 2
     except Exception as err:
-        st.error(f"Something went wrong: {err}")
-        st.stop()
+        raise HTTPException(400, f"Could not read this file: {err}")
+    if not pages:
+        raise HTTPException(400, "No selectable text found (the file may be scanned images).")
 
-# STEP 10: the answer (or the error)
-st.subheader("Step 10. Answer")
-if result.ok:
-    st.success(result.answer)
-    pages_used = sorted({c.page for c in result.used})
-    st.caption(
-        "Sources: " + ", ".join(f"Chunk #{c.chunk_id}" for c in result.used)
-        + " · pages " + ", ".join(map(str, pages_used))
-    )
-else:
-    st.error(result.answer)
+    chunks = rag_web.chunk_pages(pages, chunk_size, chunk_overlap)  # step 3
+    try:
+        vectors = rag_web.embed_texts([c["text"] for c in chunks])  # step 4
+    except Exception as err:
+        raise HTTPException(502, f"Embedding failed: {err}")
+    for chunk, vector in zip(chunks, vectors):
+        chunk["embedding"] = vector
 
-# Show what retrieval found, so you can see WHY the answer is what it is.
-st.subheader("Step 8. Chunks retrieved for this question")
-st.caption(
-    f"Similarity goes from 0 (unrelated) to 1 (same meaning). Only chunks with a score "
-    f"of at least **{min_similarity:.2f}** were sent to the LLM."
-)
-for c in result.retrieved:
-    passed = c.similarity >= min_similarity
-    label = "✅ sent to LLM" if passed else "❌ below threshold"
-    with st.expander(f"Chunk #{c.chunk_id} · page {c.page} · similarity {c.similarity:.3f} · {label}",
-                     expanded=passed):
-        st.progress(max(0.0, min(1.0, c.similarity)))
-        st.text(c.text)
+    return {
+        "filename": file.filename,
+        "pages": len(pages),
+        "embedding_model": rag_web.embedding_model(),
+        "chunks": chunks,
+    }
+
+
+class QueryIn(BaseModel):
+    question: str
+
+
+@app.post("/api/embed-query")
+def embed_query(body: QueryIn):
+    """ASK phase, step 7: the question goes through the SAME embedding model."""
+    if not body.question.strip():
+        raise HTTPException(400, "Please type a question.")
+    try:
+        return {"embedding": rag_web.embed_texts([body.question])[0],
+                "embedding_model": rag_web.embedding_model()}
+    except Exception as err:
+        raise HTTPException(502, f"Embedding failed: {err}")
+
+
+class ChunkIn(BaseModel):
+    chunk_id: int
+    page: int
+    text: str
+
+
+class AnswerIn(BaseModel):
+    question: str
+    chunks: list[ChunkIn]  # only the chunks that passed the similarity threshold
+    provider: str = "openrouter"
+
+
+@app.post("/api/answer")
+def answer(body: AnswerIn):
+    """ASK phase, step 9: the LLM may only use the chunks we send it."""
+    if not body.chunks:
+        return {"ok": False, "answer": "No relevant chunks were found, so there is nothing to answer from."}
+    messages = rag_web.build_prompt(body.question, [c.model_dump() for c in body.chunks])
+    try:
+        reply = rag_web.ask_llm(messages, body.provider)
+    except Exception as err:
+        raise HTTPException(502, f"LLM call failed: {err}")
+    if rag_web.NOT_FOUND_TOKEN in reply:
+        return {"ok": False, "answer": (
+            "Sorry, the related chunks don't actually answer this question, so I won't guess. "
+            "Try asking about something covered in the document.")}
+    return {"ok": True, "answer": reply}

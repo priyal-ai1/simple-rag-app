@@ -1,4 +1,6 @@
 .env
 chroma_db/
+**/chroma_db/
 __pycache__/
 .venv/
+.vercel/

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import re
 import os
 from dataclasses import dataclass, field
 
@@ -129,10 +130,28 @@ def remove_repeated_lines(pages: list[tuple[int, str]]) -> list[tuple[int, str]]
     repeated = {line for line, n in counts.items() if n > len(pages) / 2}
     cleaned = []
     for page_number, text in pages:
-        lines = [l for l in text.splitlines() if l not in repeated and not l.strip().isdigit()]
+        lines = [l for l in text.splitlines()
+                 if l not in repeated and not re.fullmatch(r"(page\s*)?\d+", l.strip(), re.I)]
         if lines:
-            cleaned.append((page_number, "\n".join(lines)))
+            cleaned.append((page_number, unwrap_lines(lines)))
     return cleaned
+
+
+def unwrap_lines(lines: list[str]) -> str:
+    """
+    PDFs break sentences across lines. Join a line to the next one when it is
+    long and doesn't end a sentence; keep short lines (headings) and bullets
+    on their own line.
+    """
+    out: list[str] = []
+    for line in lines:
+        starts_new = line.startswith(("•", "-", "*")) or not out
+        prev = out[-1] if out else ""
+        if not starts_new and len(prev) >= 55 and not prev.rstrip().endswith((".", "!", "?", ":")):
+            out[-1] = f"{prev} {line}"
+        else:
+            out.append(line)
+    return "\n".join(out)
 
 
 def _clean(text: str) -> str:
@@ -183,7 +202,11 @@ def chunk_text(text: str, chunk_size: int, overlap: int) -> list[str]:
         if end >= len(text):
             break
         # Step forward, but go back `overlap` characters to create the overlap.
-        start = max(end - overlap, start + 1)
+        next_start = max(end - overlap, start + 1)
+        # Don't start the next chunk in the middle of a word.
+        while 0 < next_start < end and not text[next_start - 1].isspace():
+            next_start += 1
+        start = next_start
     return chunks
 
 

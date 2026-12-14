@@ -4,12 +4,18 @@ rag_web.py - the RAG pipeline for the Vercel (web) version of the app.
 Vercel runs Python as short-lived "serverless functions": each request starts,
 does its job and stops. Nothing stays in memory between requests and there is
 no disk to keep a database on. So this version differs from the Streamlit one
-(streamlit_app/) in two ways:
+(streamlit_app/):
 
-  * Embeddings come from an API (OpenRouter), not a local model.
   * The "vector store" lives in your browser: after indexing, the chunks and
     their vectors are sent to the page, and the page searches them. It does the
     same job ChromaDB does in the Streamlit version (step 5 and step 8).
+  * It runs in one of two modes, picked automatically:
+      - AI mode (OPENROUTER_API_KEY is set): OpenRouter embeddings + an LLM
+        writes the answer.
+      - Local mode (no key needed): TF-IDF vectors computed right here in
+        Python, and the answer is made of the best-matching sentences quoted
+        from the chunks. Nothing is invented, so it still answers ONLY from
+        the document.
 
 The 10 steps of the diagram map to the code like this:
 
@@ -29,6 +35,7 @@ The 10 steps of the diagram map to the code like this:
 from __future__ import annotations
 
 import io
+import re
 import math
 import os
 
@@ -93,10 +100,28 @@ def remove_repeated_lines(pages: list[tuple[int, str]]) -> list[tuple[int, str]]
     repeated = {line for line, n in counts.items() if n > len(pages) / 2}
     cleaned = []
     for page_number, text in pages:
-        lines = [l for l in text.splitlines() if l not in repeated and not l.strip().isdigit()]
+        lines = [l for l in text.splitlines()
+                 if l not in repeated and not re.fullmatch(r"(page\s*)?\d+", l.strip(), re.I)]
         if lines:
-            cleaned.append((page_number, "\n".join(lines)))
+            cleaned.append((page_number, unwrap_lines(lines)))
     return cleaned
+
+
+def unwrap_lines(lines: list[str]) -> str:
+    """
+    PDFs break sentences across lines. Join a line to the next one when it is
+    long and doesn't end a sentence; keep short lines (headings) and bullets
+    on their own line.
+    """
+    out: list[str] = []
+    for line in lines:
+        starts_new = line.startswith(("•", "-", "*")) or not out
+        prev = out[-1] if out else ""
+        if not starts_new and len(prev) >= 55 and not prev.rstrip().endswith((".", "!", "?", ":")):
+            out[-1] = f"{prev} {line}"
+        else:
+            out.append(line)
+    return "\n".join(out)
 
 
 def _clean(text: str) -> str:
@@ -137,7 +162,11 @@ def chunk_text(text: str, chunk_size: int, overlap: int) -> list[str]:
             chunks.append(piece)
         if end >= len(text):
             break
-        start = max(end - overlap, start + 1)  # step back to create the overlap
+        next_start = max(end - overlap, start + 1)  # step back to create the overlap
+        # Don't start the next chunk in the middle of a word.
+        while 0 < next_start < end and not text[next_start - 1].isspace():
+            next_start += 1
+        start = next_start
     return chunks
 
 
@@ -153,6 +182,65 @@ def chunk_pages(pages: list[tuple[int, str]], chunk_size: int, overlap: int) -> 
 # ---------------------------------------------------------------------------
 # STEP 4 + 7: Embeddings (the SAME model for chunks and questions)
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# API keys: read them forgivingly and check that they actually work
+# ---------------------------------------------------------------------------
+def _env_key(*names: str) -> str:
+    """
+    First non-empty env var among `names`. Strips spaces and quotes, the most
+    common copy-paste mistakes when pasting a key into Vercel.
+    """
+    for name in names:
+        value = (os.getenv(name) or "").strip().strip('"').strip("'").strip()
+        if value:
+            return value
+    return ""
+
+
+def openrouter_key() -> str:
+    return _env_key("OPENROUTER_API_KEY", "OPENROUTER_KEY")
+
+
+def xai_key() -> str:
+    return _env_key("XAI_API_KEY", "GROK_API_KEY")
+
+
+_key_cache: dict[str, tuple[float, str]] = {}
+
+
+def key_status(provider: str) -> str:
+    """
+    "missing", "valid", "invalid" (the provider rejected it) or "unreachable"
+    (we couldn't check, so we'll still try it). Cached for 10 minutes.
+    """
+    import time
+    import urllib.error
+    import urllib.request
+
+    key = openrouter_key() if provider == "openrouter" else xai_key()
+    if not key:
+        return "missing"
+    cache_key = f"{provider}:{hash(key)}"
+    cached = _key_cache.get(cache_key)
+    if cached and time.time() - cached[0] < 600:
+        return cached[1]
+    url = "https://openrouter.ai/api/v1/key" if provider == "openrouter" else "https://api.x.ai/v1/api-key"
+    request = urllib.request.Request(url, headers={"Authorization": f"Bearer {key}", "User-Agent": "rag-explainer"})
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:
+            result = "valid" if response.status == 200 else "unreachable"
+    except urllib.error.HTTPError as err:
+        result = "invalid" if err.code in (401, 403) else "unreachable"
+    except Exception:
+        result = "unreachable"
+    _key_cache[cache_key] = (time.time(), result)
+    return result
+
+
+def usable(provider: str) -> bool:
+    return key_status(provider) in ("valid", "unreachable")
+
+
 def embedding_model() -> str:
     return os.getenv("OPENROUTER_EMBEDDING_MODEL", "openai/text-embedding-3-small")
 
@@ -160,7 +248,7 @@ def embedding_model() -> str:
 def _openrouter_client():
     from openai import OpenAI
 
-    key = os.getenv("OPENROUTER_API_KEY")
+    key = openrouter_key()
     if not key:
         raise RuntimeError(
             "OPENROUTER_API_KEY is not set. Add it in Vercel under "
@@ -179,6 +267,160 @@ def embed_texts(texts: list[str]) -> list[list[float]]:
         # Round to 5 decimals: same search quality, much smaller to send around.
         vectors.extend([round(x, 5) for x in item.embedding] for item in response.data)
     return vectors
+
+
+# ---------------------------------------------------------------------------
+# STEP 4 + 7, local mode: TF-IDF vectors (no API key, no big libraries)
+# ---------------------------------------------------------------------------
+# TF-IDF is a classic way to turn text into a vector. Every distinct word in
+# the document gets one slot in the vector. A word's weight is high when it
+# appears often in this chunk (TF, term frequency) but rarely in the other
+# chunks (IDF, inverse document frequency). So "waggle" counts a lot and
+# "the" counts for nothing. It matches words rather than meaning, which makes
+# it less clever than an embedding model, but it's free and instant.
+
+STOPWORDS = set("""a about above after again against all also am an and any are as at be because been before
+being below between both but by can could did do does doing down during each few for from further had has
+have having he her here hers herself him himself his how i if in into is it its itself just me more most my
+myself no nor not now of off on once only or other our ours ourselves out over own same she should so some
+such than that the their theirs them themselves then there these they this those through to too under until
+up very was we were what when where which while who whom why will with would you your yours yourself
+yourselves tell explain describe please much many does use used happen happens""".split())
+
+
+def tokenize(text: str) -> list[str]:
+    """Lowercase words without stopwords, with a very light plural stemmer."""
+    words = re.findall(r"[a-z0-9]+", text.lower())
+    out = []
+    for w in words:
+        if w in STOPWORDS or len(w) < 2:
+            continue
+        if len(w) > 4 and w.endswith("ies"):
+            w = w[:-3] + "y"  # colonies -> colony
+        elif len(w) > 5 and w.endswith("ens"):
+            w = w[:-3]  # threatens -> threat
+        elif len(w) > 4 and re.search(r"(x|z|ch|sh)es$", w):
+            w = w[:-2]  # boxes -> box
+        elif len(w) > 3 and w.endswith("s") and not w.endswith("ss"):
+            w = w[:-1]  # drones -> drone
+        if len(w) > 5 and w.endswith("ing"):
+            w = w[:-3]  # swarming -> swarm
+        out.append(w)
+    return out
+
+
+def build_local_model(texts: list[str]) -> dict:
+    """Learn the vocabulary and IDF weights from the chunks (the 'model')."""
+    docs = [set(tokenize(t)) for t in texts]
+    vocab = sorted(set().union(*docs)) if docs else []
+    n = len(texts)
+    idf = [round(math.log((1 + n) / (1 + sum(term in d for d in docs))) + 1, 4) for term in vocab]
+    return {"type": "tfidf", "vocab": vocab, "idf": idf}
+
+
+def local_vector(text: str, model: dict, is_query: bool = False) -> dict[str, float]:
+    """
+    TF-IDF vector of `text`, stored sparsely as {slot: weight} because most
+    slots are 0. It is scaled to length 1, so cosine similarity = dot product.
+
+    For a question, words the document never uses (like "FIFA" or "cheetah")
+    still count toward the vector's length. They have no slot to match, so a
+    question that is mostly about other things gets a low similarity, even if
+    one common word like "world" happens to match.
+    """
+    index = {term: i for i, term in enumerate(model["vocab"])}
+    counts: dict[int, int] = {}
+    unknown: dict[str, int] = {}
+    for term in tokenize(text):
+        if term in index:
+            counts[index[term]] = counts.get(index[term], 0) + 1
+        elif is_query:
+            unknown[term] = unknown.get(term, 0) + 1
+    weights = {i: (1 + math.log(c)) * model["idf"][i] for i, c in counts.items()}
+    rare_idf = max(model["idf"], default=1.0)  # an unseen word is as rare as it gets
+    unknown_weights = [(1 + math.log(c)) * rare_idf for c in unknown.values()]
+    norm = math.sqrt(sum(w * w for w in weights.values()) + sum(w * w for w in unknown_weights)) or 1.0
+    return {str(i): round(w / norm, 5) for i, w in weights.items()}
+
+
+# ---------------------------------------------------------------------------
+# STEP 9-10, local mode: build the answer from quoted sentences
+# ---------------------------------------------------------------------------
+def split_sentences(text: str) -> list[str]:
+    """
+    Split chunk text into sentences. PDF text has line breaks in the middle of
+    sentences (wrapped lines) and short lines that are headings. Long lines
+    without end punctuation are joined to the next line; short ones are kept
+    apart as headings.
+    """
+    merged, current = [], ""
+    for line in text.splitlines():
+        line = line.strip().lstrip("•").strip()
+        if not line:
+            continue
+        if not current and len(line) < 60 and not re.search(r"[.!?:]$", line):
+            continue  # a heading or a table label on its own, not a sentence
+        current = f"{current} {line}".strip()
+        if re.search(r"[.!?:]$", line) or len(line) < 60:
+            merged.append(current)
+            current = ""
+    if current:
+        merged.append(current)
+    sentences = []
+    for block in merged:
+        sentences += [x.strip() for x in re.split(r"(?<=[.!?])\s+(?=[A-Z0-9“\"'(])", block) if x.strip()]
+    return sentences
+
+
+def extractive_answer(question: str, chunks: list[dict], model: dict | None = None,
+                      max_sentences: int = 3) -> str | None:
+    """
+    Local mode's "LLM": pick the sentences from the retrieved chunks that share
+    the most (and the rarest) words with the question, and quote them with
+    their chunk number. Returns None when no sentence is a good match, which
+    the app shows as "not found".
+    """
+    q_terms = set(tokenize(question))
+    if not q_terms:
+        return None
+    sentences = [(rank, chunk["chunk_id"], sent)
+                 for rank, chunk in enumerate(chunks)
+                 for sent in split_sentences(chunk["text"]) if len(sent) >= 25]
+    if not sentences:
+        return None
+    # Rarer words are more telling. Use the whole document's IDF when we have
+    # it (local mode), otherwise how rare the word is among these sentences.
+    term_sets = [set(tokenize(s)) for _, _, s in sentences]
+    if model:
+        doc_idf = dict(zip(model["vocab"], model["idf"]))
+        weight = {t: doc_idf.get(t, 1.0) for t in q_terms}
+    else:
+        df = {t: sum(t in ts for ts in term_sets) for t in q_terms}
+        weight = {t: math.log((1 + len(sentences)) / (1 + df[t])) + 1 for t in q_terms}
+    wants_number = bool(re.match(r"\s*(how (many|much|long|far|fast|old|big)|when|what (year|percentage))", question.lower()))
+
+    scored = []
+    for (rank, chunk_id, sent), terms in zip(sentences, term_sets):
+        shared = q_terms & terms
+        if not shared:
+            continue
+        score = sum(weight[t] for t in shared) / (len(terms) ** 0.25)
+        if wants_number and re.search(r"\d|\b(one|two|three|four|five|six|seven|eight|nine|ten|twelve|hundred|thousand|million)\b", sent, re.I):
+            score *= 1.3
+        score *= 1 - 0.05 * rank  # small preference for the best-ranked chunk
+        scored.append((score, rank, sent, chunk_id))
+    if not scored:
+        return None
+    scored.sort(reverse=True)
+    top_score = scored[0][0]
+    picked, seen = [], set()
+    for score, rank, sent, chunk_id in scored:
+        if score < 0.5 * top_score or len(picked) == max_sentences:
+            break
+        if sent not in seen:
+            seen.add(sent)
+            picked.append((rank, chunk_id, sent))
+    return "\n".join(f"“{sent}” [Chunk #{chunk_id}]" for _, chunk_id, sent in picked)
 
 
 # ---------------------------------------------------------------------------
@@ -213,8 +455,12 @@ def build_prompt(question: str, chunks: list[dict]) -> list[dict]:
 def llm_settings(provider: str) -> tuple[str, str, str]:
     """(base_url, api_key, model). OpenRouter and Grok both speak the OpenAI format."""
     if provider == "grok":
-        return "https://api.x.ai/v1", os.getenv("XAI_API_KEY", ""), os.getenv("GROK_MODEL", "grok-3-mini")
-    return OPENROUTER_BASE_URL, os.getenv("OPENROUTER_API_KEY", ""), os.getenv("OPENROUTER_MODEL", "openai/gpt-4o-mini")
+        return "https://api.x.ai/v1", xai_key(), os.getenv("GROK_MODEL", "grok-3-mini")
+    return OPENROUTER_BASE_URL, openrouter_key(), os.getenv("OPENROUTER_MODEL", "openai/gpt-4o-mini")
+
+
+def has_llm_key(provider: str) -> bool:
+    return provider in ("openrouter", "grok") and usable(provider)
 
 
 def ask_llm(messages: list[dict], provider: str) -> str:
